@@ -11,11 +11,11 @@
   - `gpt-6-luna` (GPT-6 Luna): lowest intelligence, **negligible cost**, slower than Terra — use for simple, non-urgent background tasks when minimizing cost is top priority.
   - Any other explicit model ID supported by local `codex` is also passed through unchanged.
 
-## Multi-Subagent Concurrency & Thread Fork / Reuse
+## Multi-Subagent Concurrency & Thread Reuse
 
 - **1 Subagent ⇄ 1 Codex Thread**: You may spawn multiple `codex-worker` subagents in parallel within one main conversation; each runs an independent Codex thread with its own Subagent UI card. Use `Workspace: "share"` or `--worktree` when multiple concurrent workers edit files in the same repository.
-- **Reusing any external or interactive Codex thread (`codex://threads/<uuid>` or session ID)**: Always spawn `codex-worker` with **`--fork <id-or-uri>`** (never mutate the original Codex Desktop/TUI session directly!). Omit `--cwd` unless the user explicitly requested a different directory so `run-codex.mjs` automatically inherits the original session's `cwd`.
-- **Follow-up in the same conversation**: To continue working on a `codex-worker` thread already started (or forked) earlier in this conversation, use `send_message` targeting that `codex-worker`'s existing `conversationId` — it automatically continues its own isolated session in the same UI card.
+- **Reusing an external or interactive Codex thread (`codex://threads/<uuid>` or session ID)**: Default to spawning `codex-worker` with **`--resume <id-or-uri>`** (use `--fork <id-or-uri>` ONLY when the user explicitly asks to fork). Omit `--cwd` unless the user explicitly requested a different directory so `run-codex.mjs` automatically inherits the original session's `cwd`.
+- **Follow-up in the same conversation**: To continue working on a `codex-worker` thread already started earlier in this conversation, use `send_message` targeting that `codex-worker`'s existing `conversationId` — it automatically resumes its own session in the same UI card.
 
 ## Result Handling
 

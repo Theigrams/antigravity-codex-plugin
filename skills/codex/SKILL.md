@@ -31,31 +31,32 @@ Selection rules:
 
 ## Supported Flags
 
-`[--model <id|sol|astra|terra|luna>] [--effort <low|medium|high|xhigh|max|ultra>] [--read-only|--write] [--fork <id|codex://threads/<uuid>>] [--resume <id|codex://threads/<uuid>>|--resume-last] [--worktree] [--cwd <dir>] <task>`
+`[--model <id|sol|astra|terra|luna>] [--effort <low|medium|high|xhigh|max|ultra>] [--read-only|--write] [--resume <id|codex://threads/<uuid>>|--resume-last|--fork <id|codex://threads/<uuid>>] [--worktree] [--cwd <dir>] <task>`
 
 ## Step 1: Parse Intent and Choose Model
 
 - If the user explicitly names a model or effort (flag or natural language, e.g. "用 GPT-6.2 Astra" → `--model gpt-6.2-astra`, "用 GPT-6.2 Sol" → `--model gpt-6.2-sol`, "用 GPT-6.1 Terra" → `--model gpt-6.1-terra`, "用 GPT-6 Luna" → `--model gpt-6-luna`), pass it through.
 - Otherwise pick the model using the **Available Models & Smart Selection** rules above (defaulting to **`gpt-6.2-sol`** for general tasks).
 - **Reusing an external / interactive Codex session** (e.g. the user pastes a `codex://threads/<uuid>` link or a session ID from Codex Desktop/TUI or another conversation):
-  - **Always use `--fork <id-or-uri>`** (never mutate the user's original interactive thread directly!).
+  - **Default to `--resume <id-or-uri>`** so work continues cleanly in the same thread without cluttering thread history with extra branches.
+  - Use **`--fork <id-or-uri>`** ONLY when the user explicitly asks to fork / branch without modifying the original thread.
   - **Omit `--cwd`** unless the user explicitly specified a directory override — `run-codex.mjs` will automatically inherit the original session's `cwd`.
-- For fresh runs (no `--fork` / `--resume`), determine workspace root from `--cwd <dir>` or the active workspace directory and always forward `--cwd "<workspace>"`.
-- If the request is pure diagnosis, research, explanation, or code review without file edits, add `--read-only`. Otherwise default to `--write` (`workspace-write`). (You can start `--read-only` to inspect & explain a forked thread, then upgrade to `--write` on follow-up via `send_message`.)
+- For fresh runs (no `--resume` / `--fork`), determine workspace root from `--cwd <dir>` or the active workspace directory and always forward `--cwd "<workspace>"`.
+- If the request is pure diagnosis, research, explanation, or code review without file edits, add `--read-only`. Otherwise default to `--write` (`workspace-write`). (You can start `--read-only` to inspect & explain a resumed thread, then upgrade to `--write` on follow-up via `send_message`.)
 - If the user did not supply any task text, ask what Codex should do.
 
-## Step 2: Launch, Fork, or Continue `codex-worker`
+## Step 2: Launch, Resume, or Fork `codex-worker`
 
 ### A. Continuing an existing `codex-worker` in THIS conversation
 - If this conversation already spawned a `codex-worker` subagent for this task/thread, call **`send_message`** to that exact subagent's `conversationId` instead of spawning a new one.
-- `codex-worker` remembers its own `Codex session id` (or its forked `Codex session id`) and will automatically continue it inside the **same Subagent UI card** without touching any original external session.
+- `codex-worker` remembers its own `Codex session id` and will automatically continue it inside the **same Subagent UI card**.
 
-### B. Starting a fresh thread, forking an external session (`codex://threads/...`), or running multiple threads in parallel
+### B. Starting a fresh thread, reusing an external session (`codex://threads/...`), or running multiple threads in parallel
 - Call `invoke_subagent`:
   - `TypeName`: `"codex-worker"`
   - `Model`: `"flash_lite"`
-  - `Role`: short descriptive label with the model so it is easy to identify in the Subagent UI, e.g. `Codex: Fix auth race (gpt-6.2-sol)` or `Codex: Fork thread 01a212d5 (gpt-6.2-sol)`
-  - `Prompt`: include `--fork <id|uri>` (when reusing an external session) or `--cwd "<workspace>"` (for fresh runs), any resolved flags (`--model`, `--effort`, `--read-only`/`--write`, `--worktree`), and the user's task text.
+  - `Role`: short descriptive label with the model so it is easy to identify in the Subagent UI, e.g. `Codex: Fix auth race (gpt-6.2-sol)` or `Codex: Resume thread 01a212d5 (gpt-6.2-sol)`
+  - `Prompt`: include `--resume <id|uri>` (default when reusing an external session; or `--fork <id|uri>` only if explicitly requested) or `--cwd "<workspace>"` (for fresh runs), any resolved flags (`--model`, `--effort`, `--read-only`/`--write`, `--worktree`), and the user's task text.
 - **Parallel subagents**: When a task splits cleanly into independent pieces (e.g. investigating two modules or implementing independent parts), you may invoke **multiple `codex-worker` subagents in parallel** in the same turn — each owns its own isolated Codex thread and Subagent UI card. If concurrent workers will edit files in the same repo, consider passing `Workspace: "share"` on `invoke_subagent` or `--worktree` to avoid edit collisions.
 
 ### C. Waiting Reactively

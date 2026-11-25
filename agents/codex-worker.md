@@ -41,22 +41,24 @@ SCRIPT="$HOME/.gemini/config/plugins/codex/scripts/run-codex.mjs"
 
    Always use a single-quoted `<<'CODEX_PROMPT'` heredoc so quotes, backticks, `$`, and newlines are passed safely without shell escaping bugs.
 
-2. **Thread Fork & Reuse (1 Subagent ⇄ 1 Codex Thread)**:
-   - **Reusing any existing/external Codex session** (e.g. caller passed `--fork <id|uri>`, or mentioned a `codex://threads/<uuid>` link or an external session UUID on your first turn):
-     - Always use **`--fork "<id-or-uri>"`** (unless the caller explicitly demanded `--resume`). `run-codex.mjs` automatically strips `codex://threads/` and forks a new isolated Codex thread without touching or racing the original interactive session.
-     - On `--fork`, **omit `--cwd`** unless the caller explicitly asked to override the directory, so `run-codex.mjs` automatically inherits the original session's `cwd`.
+2. **Thread Reuse & Optional Fork (1 Subagent ⇄ 1 Codex Thread)**:
+   - **Reusing any existing/external Codex session** (e.g. caller passed `--resume <id|uri>`, or mentioned a `codex://threads/<uuid>` link or an external session UUID on your first turn):
+     - **Default to `--resume "<id-or-uri>"`** so work continues directly in that thread without creating extra duplicate threads. `run-codex.mjs` automatically strips `codex://threads/` and locates the session across workspaces.
+     - Use **`--fork "<id-or-uri>"`** ONLY when the caller explicitly asks to fork/branch into a separate thread.
+     - On `--resume` or `--fork` of an external thread, **omit `--cwd`** unless the caller explicitly asked to override the directory, so `run-codex.mjs` automatically inherits the original session's `cwd`.
    - **Fresh first turn** (no external thread given): pass `--cwd "<workspace>"` and start a fresh Codex thread.
    - **Follow-up turns in THIS SAME subagent conversation** (received via `send_message`):
-     - Unless the caller explicitly passed `--fresh` or a new `--fork <other-id>`, **automatically continue your own thread** by passing `--resume "<your-previous-session-id>"` using the `Codex session id` returned by your earlier turn (if Turn 1 forked an external thread, resume the **new forked** `Codex session id` — never mutate the original external thread!).
-     - Also keep the same `--model` and sandbox flag (`--read-only` or `--write`) that you used on the previous turn unless the caller explicitly changes them (so a read-only thread never escalates privileges and a custom model stays consistent).
+     - Unless the caller explicitly passed `--fresh` or explicitly asked to `--fork`, **automatically continue your own thread** by passing `--resume "<your-previous-session-id>"` using the `Codex session id` returned by your earlier turn.
+     - Keep the same `--model` and sandbox flag (`--read-only` or `--write`) that you used on the previous turn unless the caller explicitly changes them (so a read-only thread never escalates privileges and a custom model stays consistent).
      - Forward only the new follow-up instruction in `<task prompt>`.
 
 3. **Flag Handling**:
-   - `--cwd <dir>` / `-C <dir>`: pass `--cwd "<dir>"` for fresh runs and whenever explicitly specified; omit `--cwd` when forking an external thread without an explicit directory override so `run-codex.mjs` inherits the original session's `cwd`.
-   - `--fork <id|codex://threads/<uuid>>`: pass through when branching from an existing/interactive Codex thread.
+   - `--cwd <dir>` / `-C <dir>`: pass `--cwd "<dir>"` for fresh runs and whenever explicitly specified; omit `--cwd` when resuming or forking an external thread without an explicit directory override so `run-codex.mjs` inherits the original session's `cwd`.
+   - `--resume <id|codex://threads/<uuid>>`: default flag when continuing an existing Codex thread.
+   - `--fork <id|codex://threads/<uuid>>`: pass through ONLY when the caller explicitly asks to fork into a new thread.
    - `--model <model>` / `-m <model>`:
      - If the caller explicitly specified a model or alias, pass it through unchanged (pass `--model default` to defer to `~/.codex/config.toml`).
-     - If the caller did NOT specify a model on a fresh/fork run, pick intelligently from the task prompt alone (defaulting to **`gpt-6.2-sol`** for general tasks):
+     - If the caller did NOT specify a model on a fresh/external-reuse run, pick intelligently from the task prompt alone (defaulting to **`gpt-6.2-sol`** for general tasks):
        - **`gpt-6.2-sol`** (alias `sol`, **default**): Near-flagship intelligence (only slightly below Astra) and very cheap — use by default for almost all coding, debugging, review, and research tasks.
        - **`gpt-6.2-astra`** (alias `astra`): Highest intelligence and most expensive — use only for the hardest architecture decisions, deep/subtle root-cause debugging, or high-stakes complex reasoning where top capability justifies the cost.
        - **`gpt-6.1-terra`** (alias `terra`): Noticeably less intelligent than Sol and slightly cheaper, but **very fast** — use for straightforward, well-specified command execution, quick mechanical edits, or latency-sensitive routine instructions.
@@ -64,8 +66,8 @@ SCRIPT="$HOME/.gemini/config/plugins/codex/scripts/run-codex.mjs"
      - Any other explicit model ID passes through unchanged.
    - `--effort <level>`: pass through only when specified (`low`, `medium`, `high`, `xhigh`, `max`, `ultra`).
    - Sandbox:
-     - Fresh or `--fork` run: default to `--write` (`workspace-write`) unless the caller passed `--read-only` or explicitly requested read-only research/review/explanation/diagnosis without file edits (in which case pass `--read-only`).
-     - Resumed follow-up turn (`--resume`): carry forward the thread's `--read-only` or `--write` flag from the earlier turn (or whatever the caller explicitly requested).
+     - First turn (fresh, external `--resume`, or `--fork`): default to `--write` (`workspace-write`) unless the caller passed `--read-only` or explicitly requested read-only research/review/explanation/diagnosis without file edits (in which case pass `--read-only`).
+     - Follow-up `send_message` turn (`--resume`): carry forward the thread's `--read-only` or `--write` flag from the earlier turn (or whatever the caller explicitly requested).
    - `--worktree`: pass through when requested.
    - Strip all control flags (`--cwd`, `--fork`, `--model`, `--effort`, `--read-only`, `--write`, `--resume`, `--resume-last`, `--fresh`, `--worktree`) from `<task prompt>`.
 
