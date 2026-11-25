@@ -10,10 +10,11 @@ Instead of porting Claude Code's heavy daemon/broker stack, this plugin leans di
 
 - **Native Subagent UI observability**: `codex-worker` streams `codex exec` output live into the Subagent UI card (reasoning summaries, shell commands, outputs, diffs, token usage) while keeping the main conversation clean.
 - **Clean separation between raw trace and user presentation**: `codex-worker` captures Codex's exact final answer via `codex exec -o <file>` (along with `Codex session id`) and passes it losslessly to the main agent; the main agent digests it and explains the outcome clearly in its own words instead of echoing dense raw Codex output verbatim, while the full raw output and trace remain inspectable inside the Subagent UI card.
-- **1 Subagent ⇄ 1 Codex Thread (Parallel & Resumable)**:
+- **1 Subagent ⇄ 1 Codex Thread (Parallel, Fork & Resume)**:
   - Spawn multiple `codex-worker` subagents in parallel in one main conversation — each runs an independent Codex thread in its own Subagent UI card.
-  - Follow up on an existing thread via `send_message` to the idle `codex-worker` subagent — it automatically runs `codex exec resume <session-id>` inside the **same Subagent UI card**.
-  - Resume from another conversation with `--resume <session-id>`, or take over in your terminal via `codex resume <session-id>`.
+  - Reuse any interactive Codex Desktop/TUI session (`codex://threads/<uuid>` or bare UUID) safely via `--fork` — `run-codex.mjs` automatically strips the `codex://threads/` prefix, inherits the original session's `cwd`, and branches into an isolated new thread so the original session stays untouched.
+  - Follow up on an existing `codex-worker` via `send_message` — it automatically continues its own thread inside the **same Subagent UI card**.
+  - Take over any thread in your terminal via `codex resume <session-id>`.
 - **Zero polling, no 120s kill limit**: Long-running Codex tasks automatically transition into Antigravity background tasks and wake `codex-worker` via Reactive Wakeup on exit.
 
 ## Structure
@@ -83,10 +84,10 @@ Simply ask the main agent to fan out across multiple `codex-worker` subagents in
 派两个 codex-worker 并行处理：一个用 GPT-6.1 Terra 排查认证模块 bug，另一个用 GPT-6 Luna 补全解析器单元测试。
 ```
 
-### Resuming an existing Codex thread
+### Forking / resuming an existing Codex thread
 
-- **Same conversation**: just ask the main agent to follow up with that worker (it sends a `send_message` to the idle `codex-worker`, which automatically runs `codex exec resume <session-id>` in the same Subagent UI card).
-- **New conversation**: `/codex --resume <session-id> now add regression tests`.
+- **From Codex Desktop / TUI (`codex://threads/<uuid>`)**: just paste the link in chat, e.g. `看看 codex://threads/01a212d5-...，了解当前情况，给我解释一下再接着干` — the plugin automatically runs `--fork` (keeping your original interactive thread untouched) and inherits its original working directory.
+- **Same conversation follow-up**: just ask the main agent to continue with that worker (it sends a `send_message` to the idle `codex-worker`, continuing its own thread inside the same Subagent UI card).
 - **In terminal**: `codex resume <session-id>`.
 
 ## License

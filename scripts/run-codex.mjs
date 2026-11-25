@@ -40,10 +40,11 @@ function printUsage() {
       "                         Aliases: sol -> gpt-6.2-sol, astra -> gpt-6.2-astra,",
       "                                  terra -> gpt-6.1-terra, luna -> gpt-6-luna",
       "  --effort <level>       Reasoning effort (low|medium|high|xhigh|max|ultra)",
-      "  --write                Writable sandbox: workspace-write (default for fresh runs)",
+      "  --write                Writable sandbox: workspace-write (default for fresh/fork runs)",
       "  --read-only            Read-only sandbox: read-only",
       "  --sandbox <mode>       Explicit sandbox (read-only|workspace-write|danger-full-access)",
-      "  --resume <session-id>  Resume an existing Codex thread by session ID",
+      "  --fork <id|uri>        Fork an existing Codex thread (UUID or codex://threads/<uuid>) into a new isolated thread",
+      "  --resume <id|uri>      Resume an existing Codex thread in place (UUID or codex://threads/<uuid>)",
       "  --resume-last          Resume the most recent Codex thread in --cwd",
       "  --worktree             Run in an isolated managed Git worktree",
       "  --ephemeral            Do not persist the Codex session to disk",
@@ -60,6 +61,7 @@ function parseCliArgs(argv) {
     modelExplicit: false,
     effort: null,
     sandbox: null,
+    fork: null,
     resume: null,
     resumeLast: false,
     worktree: false,
@@ -130,6 +132,15 @@ function parseCliArgs(argv) {
     }
     if (arg.startsWith("--sandbox=")) {
       options.sandbox = arg.slice("--sandbox=".length);
+      continue;
+    }
+    if (arg === "--fork" || arg === "--fork-thread") {
+      options.fork = takeValue(i, arg);
+      i += 1;
+      continue;
+    }
+    if (arg.startsWith("--fork=")) {
+      options.fork = arg.slice("--fork=".length);
       continue;
     }
     if (arg === "--resume" || arg === "--resume-thread" || arg === "--thread") {
@@ -227,7 +238,103 @@ function readPrompt(positionals) {
   return "";
 }
 
-function resolveWorkingDirectory(rawCwd) {
+function normalizeSessionRef(rawRef) {
+  if (rawRef == null) {
+    return null;
+  }
+  const trimmed = String(rawRef).trim();
+  if (!trimmed) {
+    return null;
+  }
+  const uriMatch = trimmed.match(/^codex:\/\/threads\/([^/?#\s]+)/i);
+  if (uriMatch) {
+    return uriMatch[1];
+  }
+  return trimmed;
+}
+
+function readFirstLine(filePath, maxBytes = 2 * 1024 * 1024) {
+  const fd = fs.openSync(filePath, "r");
+  try {
+    const chunkSize = 65536;
+    const chunks = [];
+    let total = 0;
+    while (total < maxBytes) {
+      const buf = Buffer.alloc(chunkSize);
+      const bytesRead = fs.readSync(fd, buf, 0, chunkSize, total);
+      if (bytesRead <= 0) {
+        break;
+      }
+      const slice = buf.subarray(0, bytesRead);
+      const newlineIdx = slice.indexOf(0x0a);
+      if (newlineIdx !== -1) {
+        chunks.push(slice.subarray(0, newlineIdx));
+        break;
+      }
+      chunks.push(slice);
+      total += bytesRead;
+    }
+    return Buffer.concat(chunks).toString("utf8").replace(/\r$/, "");
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+function findSessionCwd(sessionId) {
+  if (!sessionId) {
+    return null;
+  }
+  const codexHome = process.env.CODEX_HOME
+    ? path.resolve(process.env.CODEX_HOME)
+    : path.join(os.homedir(), ".codex");
+  const sessionsRoot = path.join(codexHome, "sessions");
+  if (!fs.existsSync(sessionsRoot)) {
+    return null;
+  }
+
+  const suffix = `${sessionId}.jsonl`;
+  const stack = [sessionsRoot];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(fullPath);
+      } else if (entry.isFile() && entry.name.endsWith(suffix)) {
+        try {
+          const firstLine = readFirstLine(fullPath);
+          if (!firstLine) {
+            return null;
+          }
+          const parsed = JSON.parse(firstLine);
+          const sessionCwd = parsed?.payload?.cwd ?? parsed?.cwd ?? null;
+          if (sessionCwd && fs.existsSync(sessionCwd) && fs.statSync(sessionCwd).isDirectory()) {
+            return sessionCwd;
+          }
+        } catch {
+          return null;
+        }
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function resolveWorkingDirectory(rawCwd, sessionIdForFallback = null) {
+  if (!rawCwd && sessionIdForFallback) {
+    const sessionCwd = findSessionCwd(sessionIdForFallback);
+    if (sessionCwd) {
+      process.stderr.write(`[codex-worker] Inherited original session cwd: ${sessionCwd}\n`);
+      return sessionCwd;
+    }
+  }
   const target = rawCwd ? path.resolve(process.cwd(), rawCwd) : process.cwd();
   let stats;
   try {
@@ -251,12 +358,16 @@ async function main() {
     return;
   }
 
-  if (options.resume && options.resumeLast) {
-    throw new Error("Choose either --resume <session-id> or --resume-last, not both.");
+  const forkId = normalizeSessionRef(options.fork);
+  const resumeId = normalizeSessionRef(options.resume);
+  const modeCount = [Boolean(forkId), Boolean(resumeId), options.resumeLast].filter(Boolean).length;
+  if (modeCount > 1) {
+    throw new Error("Choose only one of --fork <id|uri>, --resume <id|uri>, or --resume-last.");
   }
 
-  const isResume = Boolean(options.resume || options.resumeLast);
-  const cwd = resolveWorkingDirectory(options.cwd);
+  const isFork = Boolean(forkId);
+  const isResume = Boolean(resumeId || options.resumeLast);
+  const cwd = resolveWorkingDirectory(options.cwd, forkId ?? resumeId);
   const model = resolveModel(options.modelExplicit ? options.model : null, isResume);
   const effort = normalizeEffort(options.effort);
   const prompt = readPrompt(positionals);
@@ -276,8 +387,31 @@ async function main() {
   const outFile = path.join(tmpDir, "last-message.txt");
 
   const args = ["exec"];
-  if (isResume) {
+  if (isFork) {
+    const sandbox = options.sandbox ?? "workspace-write";
+    args.push("fork");
+    if (model) {
+      args.push("-m", model);
+    }
+    if (effort) {
+      args.push("-c", `model_reasoning_effort=${effort}`);
+    }
+    args.push("-c", `sandbox_mode="${sandbox}"`);
+    if (options.worktree) {
+      args.push("--worktree");
+    }
+    if (options.ephemeral) {
+      args.push("--ephemeral");
+    }
+    if (skipGitCheck) {
+      args.push("--skip-git-repo-check");
+    }
+    args.push("-o", outFile);
+    args.push(forkId);
+    args.push("-");
+  } else if (isResume) {
     args.push("resume");
+    args.push("--all");
     if (model) {
       args.push("-m", model);
     }
@@ -300,7 +434,7 @@ async function main() {
     if (options.resumeLast) {
       args.push("--last");
     } else {
-      args.push(options.resume);
+      args.push(resumeId);
     }
     args.push("-");
   } else {
@@ -326,7 +460,7 @@ async function main() {
     args.push("-");
   }
 
-  let capturedSessionId = options.resume || null;
+  let capturedSessionId = resumeId || null;
   let scanBuffer = "";
 
   function inspectForSessionId(text) {
@@ -408,6 +542,9 @@ async function main() {
     process.stdout.write("\n===== CODEX FINAL RESPONSE =====\n");
     process.stdout.write(`${finalMessage}\n`);
     process.stdout.write("================================\n");
+  }
+  if (forkId) {
+    process.stdout.write(`Forked from: ${forkId}\n`);
   }
   if (capturedSessionId) {
     process.stdout.write(`Codex session id: ${capturedSessionId}\n`);
