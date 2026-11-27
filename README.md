@@ -9,7 +9,7 @@ Designed specifically for Antigravity's native strengths — **no app-server bro
 Instead of porting Claude Code's heavy daemon/broker stack, this plugin leans directly on Antigravity's native primitives:
 
 - **Native Subagent UI observability**: `codex-worker` streams `codex exec` output live into the Subagent UI card (reasoning summaries, shell commands, outputs, diffs, token usage) while keeping the main conversation clean.
-- **Clean separation between raw trace and user presentation**: `codex-worker` captures Codex's exact final answer via `codex exec -o <file>` (along with `Codex session id`) and passes it losslessly to the main agent; the main agent digests it and explains the outcome clearly in its own words instead of echoing dense raw Codex output verbatim, while the full raw output and trace remain inspectable inside the Subagent UI card.
+- **Clean, truncation-proof presentation**: `run-codex.mjs` persists Codex's exact final answer via `codex exec -o` into `/tmp/codex-worker-outputs/` and prints `Final response file: <path>` alongside `Codex session id` at the end. Even when long Codex traces get middle-truncated by the terminal preview, `codex-worker` reads the complete `.md` file and outputs the full formatted reply directly in the Subagent UI (which Antigravity automatically delivers once to the main agent without duplicate `send_message` calls). The main agent then digests it and explains the outcome clearly in its own words.
 - **1 Subagent ⇄ 1 Codex Thread (Parallel, Resume & Optional Fork)**:
   - Spawn multiple `codex-worker` subagents in parallel in one main conversation — each runs an independent Codex thread in its own Subagent UI card.
   - Reuse any interactive Codex Desktop/TUI session (`codex://threads/<uuid>` or bare UUID) via `--resume` by default — `run-codex.mjs` automatically strips the `codex://threads/` prefix and inherits the original session's `cwd`. Pass `--fork <id|uri>` only when you explicitly want to branch into a separate thread.
@@ -23,7 +23,7 @@ Instead of porting Claude Code's heavy daemon/broker stack, this plugin leans di
 antigravity-codex-plugin/
 ├── plugin.json             # Antigravity plugin manifest
 ├── assets/logo.svg         # Plugin icon
-├── agents/codex-worker.md  # Thin forwarding subagent (model: flash_lite; tools: run_command, manage_task)
+├── agents/codex-worker.md  # Thin forwarding subagent (model: flash; tools: run_command, manage_task, read_file)
 ├── scripts/run-codex.mjs   # Zero-dependency Node wrapper around codex exec / resume
 ├── skills/codex/SKILL.md   # Single /codex slash command
 └── rules/AGENTS.md         # Main-agent delegation, concurrency, resume, and result-handling rules

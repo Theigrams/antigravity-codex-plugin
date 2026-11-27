@@ -351,6 +351,42 @@ function resolveWorkingDirectory(rawCwd, sessionIdForFallback = null) {
   return target;
 }
 
+const OUTPUTS_DIR = path.join(os.tmpdir(), "codex-worker-outputs");
+const MAX_SAVED_OUTPUT_FILES = 100;
+
+function persistFinalResponse(finalMessage, sessionId) {
+  if (!finalMessage) {
+    return null;
+  }
+  try {
+    fs.mkdirSync(OUTPUTS_DIR, { recursive: true });
+    const safeId = (sessionId || "no-session").replace(/[^a-zA-Z0-9._-]+/g, "-");
+    const filePath = path.join(OUTPUTS_DIR, `${safeId}-${Date.now()}.md`);
+    fs.writeFileSync(filePath, `${finalMessage}\n`, "utf8");
+
+    // Prune oldest files to prevent unbounded growth in tmpdir.
+    try {
+      const files = fs
+        .readdirSync(OUTPUTS_DIR)
+        .filter((name) => name.endsWith(".md"))
+        .map((name) => {
+          const full = path.join(OUTPUTS_DIR, name);
+          return { full, mtimeMs: fs.statSync(full).mtimeMs };
+        })
+        .sort((a, b) => b.mtimeMs - a.mtimeMs);
+      for (const stale of files.slice(MAX_SAVED_OUTPUT_FILES)) {
+        fs.rmSync(stale.full, { force: true });
+      }
+    } catch {
+      // Best-effort pruning only.
+    }
+
+    return filePath;
+  } catch {
+    return null;
+  }
+}
+
 async function main() {
   const { options, positionals } = parseCliArgs(process.argv.slice(2));
   if (options.help) {
@@ -538,10 +574,15 @@ async function main() {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
+  const finalResponseFile = persistFinalResponse(finalMessage, capturedSessionId);
+
   if (finalMessage) {
     process.stdout.write("\n===== CODEX FINAL RESPONSE =====\n");
     process.stdout.write(`${finalMessage}\n`);
     process.stdout.write("================================\n");
+  }
+  if (finalResponseFile) {
+    process.stdout.write(`Final response file: ${finalResponseFile}\n`);
   }
   if (forkId) {
     process.stdout.write(`Forked from: ${forkId}\n`);

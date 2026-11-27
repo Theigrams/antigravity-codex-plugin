@@ -54,7 +54,7 @@ Selection rules:
 ### B. Starting a fresh thread, reusing an external session (`codex://threads/...`), or running multiple threads in parallel
 - Call `invoke_subagent`:
   - `TypeName`: `"codex-worker"`
-  - `Model`: `"flash_lite"`
+  - `Model`: `"flash"`
   - `Role`: short descriptive label with the model so it is easy to identify in the Subagent UI, e.g. `Codex: Fix auth race (gpt-6.2-sol)` or `Codex: Resume thread 01a212d5 (gpt-6.2-sol)`
   - `Prompt`: include `--resume <id|uri>` (default when reusing an external session; or `--fork <id|uri>` only if explicitly requested) or `--cwd "<workspace>"` (for fresh runs), any resolved flags (`--model`, `--effort`, `--read-only`/`--write`, `--worktree`), and the user's task text.
 - **Parallel subagents**: When a task splits cleanly into independent pieces (e.g. investigating two modules or implementing independent parts), you may invoke **multiple `codex-worker` subagents in parallel** in the same turn — each owns its own isolated Codex thread and Subagent UI card. If concurrent workers will edit files in the same repo, consider passing `Workspace: "share"` on `invoke_subagent` or `--worktree` to avoid edit collisions.
